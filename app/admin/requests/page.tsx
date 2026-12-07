@@ -9,8 +9,13 @@ import {
   LogOut,
   Settings2,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
-import { updateBookingStatus, adminLogout } from "@/app/actions/admin";
+import {
+  adminLogout,
+  deleteBooking,
+} from "@/app/actions/admin";
+import { RequestStatusForm } from "@/components/admin/request-status-form";
 import { isAdmin } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
 import { serviceBookings } from "@/lib/db/schema";
@@ -18,8 +23,25 @@ import { serviceBookings } from "@/lib/db/schema";
 const panel =
   "rounded-2xl border-[1px] border-black/30 bg-white p-5 shadow-[0_3px_16px_rgba(21,29,36,.035)]";
 
-export default async function ServiceRequestsPage() {
+type RequestStatusFilter = "active" | "new" | "contacted" | "in_progress" | "completed";
+
+export default async function ServiceRequestsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>;
+}) {
   if (!(await isAdmin())) redirect("/admin/login");
+  const params = await searchParams;
+  const allowedFilters: RequestStatusFilter[] = [
+    "active",
+    "new",
+    "contacted",
+    "in_progress",
+    "completed",
+  ];
+  const statusFilter = allowedFilters.includes(params.status as RequestStatusFilter)
+    ? (params.status as RequestStatusFilter)
+    : "active";
   let bookings: (typeof serviceBookings.$inferSelect)[] = [];
   let databaseError = "";
   try {
@@ -31,7 +53,11 @@ export default async function ServiceRequestsPage() {
     databaseError =
       error instanceof Error ? error.message : "Database connection failed";
   }
-  const newCount = bookings.filter(
+  const activeBookings = bookings.filter((booking) => booking.status !== "completed");
+  const visibleBookings = statusFilter === "active"
+    ? activeBookings
+    : bookings.filter((booking) => booking.status === statusFilter);
+  const newCount = activeBookings.filter(
     (booking) => booking.status === "new"
   ).length;
 
@@ -163,12 +189,36 @@ export default async function ServiceRequestsPage() {
                   Customer enquiries
                 </h2>
                 <p className="mb-0 mt-1 text-sm text-slate-500">
-                  Review each request and update its follow-up status.
+                  Review requests by status, update them, or remove them.
                 </p>
               </div>
               <span className="rounded-full bg-[#eaf5e2] px-3 py-2 text-xs font-semibold text-[#438516]">
-                {bookings.length} total · {newCount} new
+                {activeBookings.length} active · {newCount} new
               </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border-[1px] border-black/20 bg-white p-3">
+              <span className="mr-1 text-xs font-semibold text-slate-600">Filter by status</span>
+              {([
+                ["active", "Active"],
+                ["new", "New"],
+                ["contacted", "Contacted"],
+                ["in_progress", "In progress"],
+                ["completed", "Completed"],
+              ] as const).map(([value, label]) => (
+                <a
+                  aria-current={statusFilter === value ? "page" : undefined}
+                  className={`inline-flex min-h-9 items-center rounded-lg border-[1px] px-3 text-xs font-semibold transition ${
+                    statusFilter === value
+                      ? "border-[#58b51b] bg-[#eaf5e2] text-[#315f19]"
+                      : "border-black/20 text-slate-600 hover:bg-slate-50"
+                  }`}
+                  href={`/admin/requests?status=${value}`}
+                  key={value}
+                >
+                  {label}
+                </a>
+              ))}
+              <span className="ml-auto text-xs text-slate-500">Showing {visibleBookings.length} request{visibleBookings.length === 1 ? "" : "s"}</span>
             </div>
             {databaseError && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
@@ -176,15 +226,17 @@ export default async function ServiceRequestsPage() {
                 and ensure the database accepts connections.
               </div>
             )}
-            {bookings.length === 0 ? (
+            {visibleBookings.length === 0 ? (
               <div className={panel}>
                 <p className="m-0 text-sm text-slate-500">
-                  No service requests have been received yet.
+                  {statusFilter === "active"
+                    ? "No active service requests. Completed requests are hidden from this view."
+                    : `No ${statusFilter.replace("_", " ")} requests found.`}
                 </p>
               </div>
             ) : (
               <div className="grid gap-3 lg:grid-cols-3">
-                {bookings.map((booking) => (
+                {visibleBookings.map((booking) => (
                   <article className={panel} key={booking.id}>
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-3">
@@ -208,32 +260,24 @@ export default async function ServiceRequestsPage() {
                           </p>
                         </div>
                       </div>
-                      <form
-                        action={updateBookingStatus}
-                        className="flex items-center gap-2"
-                      >
+                      <div className="flex items-center gap-2">
+                        <RequestStatusForm
+                          filter={statusFilter}
+                          requestId={booking.id}
+                          status={booking.status}
+                        />
+                       <form action={deleteBooking}>
                         <input name="id" type="hidden" value={booking.id} />
-                        <label
-                          className="sr-only"
-                          htmlFor={`status-${booking.id}`}
+                        <button
+                          aria-label={`Delete request from ${booking.customerName}`}
+                          className="grid h-9 w-9 place-items-center rounded-lg border-[1px] border-red-300 text-red-600 transition hover:bg-red-50 hover:text-red-800"
+                          title="Delete request"
+                          type="submit"
                         >
-                          Request status
-                        </label>
-                        <select
-                          className="min-h-9 rounded-lg border border-black/20 bg-white px-2 text-xs"
-                          defaultValue={booking.status}
-                          id={`status-${booking.id}`}
-                          name="status"
-                        >
-                          <option value="new">New</option>
-                  <option value="contacted">Contacted</option>
-                  <option value="in_progress">In progress</option>
-                          <option value="completed">Completed</option>
-                        </select>
-                        <button className="min-h-9 rounded-lg bg-[#17232d] px-3 text-xs font-semibold text-white">
-                          Save status
+                          <Trash2 aria-hidden="true" size={17} />
                         </button>
-                      </form>
+                       </form>
+                      </div>
                     </div>
                     <div className="mt-4 grid gap-3 border-t border-black/15 pt-4 text-xs sm:grid-cols-2 xl:grid-cols-3">
                       <p className="m-0">

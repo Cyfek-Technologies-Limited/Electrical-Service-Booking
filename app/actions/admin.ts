@@ -1,8 +1,9 @@
 'use server'
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
+import { serviceBookings } from '@/lib/db/schema'
 import { ensureAdminTables } from '@/lib/admin-data'
 import { login, logout, requireAdmin } from '@/lib/admin-auth'
 
@@ -42,7 +43,29 @@ export async function removeProject(form: FormData) {
 export async function updateBookingStatus(form: FormData) {
   await requireAdmin()
   const status=String(form.get('status')??'')
+  const id = String(form.get('id') ?? '').trim()
+  const filter = String(form.get('filter') ?? 'active')
   if(!['new','contacted','in_progress','completed'].includes(status)) throw new Error('Invalid request status')
-  await db.update((await import('@/lib/db/schema')).serviceBookings).set({status}).where(sql`id = ${String(form.get('id')??'')}`)
+  if (!id) throw new Error('A request ID is required')
+  if (!['active', 'new', 'contacted', 'in_progress', 'completed'].includes(filter)) {
+    throw new Error('Invalid request filter')
+  }
+  const updated = await db
+    .update(serviceBookings)
+    .set({ status })
+    .where(eq(serviceBookings.id, id))
+    .returning({ id: serviceBookings.id })
+  if (updated.length === 0) throw new Error('Request not found; its status was not changed')
   revalidatePath('/admin')
+  revalidatePath('/admin/requests')
+  redirect(`/admin/requests?status=${filter}`)
+}
+
+export async function deleteBooking(form: FormData) {
+  await requireAdmin()
+  const id = String(form.get('id') ?? '').trim()
+  if (!id) throw new Error('A request ID is required')
+  await db.delete(serviceBookings).where(eq(serviceBookings.id, id))
+  revalidatePath('/admin')
+  revalidatePath('/admin/requests')
 }
